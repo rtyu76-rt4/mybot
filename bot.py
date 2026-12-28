@@ -47,7 +47,6 @@ if cur.fetchone()[0] == 0:
 
 pending = {}
 delete_wait = {}
-confirm_clear = {}
 settings_state = {}
 
 NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
@@ -83,7 +82,7 @@ def main_kb():
         keyboard=[
             [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
             [KeyboardButton(text="За месяц"), KeyboardButton(text="⚙ Настройки")],
-            [KeyboardButton(text="Отмена")],
+            [KeyboardButton(text="🗑 Очистка")],
         ],
         resize_keyboard=True,
         is_persistent=True
@@ -128,22 +127,11 @@ def amount_kb():
     )
 
 
-def cancel_kb():
+def clear_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="Удалить по номеру"), KeyboardButton(text="Очистить всё")],
-            [KeyboardButton(text="Очистить чат")],
+            [KeyboardButton(text="Удалить по номеру"), KeyboardButton(text="Очистить чат")],
             [KeyboardButton(text="⬅ Назад")],
-        ],
-        resize_keyboard=True,
-        is_persistent=True
-    )
-
-
-def yes_no_kb():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="Да"), KeyboardButton(text="Нет")],
         ],
         resize_keyboard=True,
         is_persistent=True
@@ -259,28 +247,7 @@ async def handle_sms(m: types.Message):
     # ---------- ОБЫЧНАЯ ЛОГИКА ----------
     if text == "⬅ Назад":
         delete_wait.pop(uid, None)
-        confirm_clear.pop(uid, None)
         await m.answer("Главное меню:", reply_markup=main_kb())
-        return
-
-    if uid in confirm_clear:
-        step = confirm_clear[uid]
-        if step == 1:
-            if text == "Да":
-                confirm_clear[uid] = 2
-                await m.answer("Вы уверены?", reply_markup=yes_no_kb())
-            else:
-                confirm_clear.pop(uid, None)
-                await m.answer("Отменено.", reply_markup=main_kb())
-        else:
-            if text == "Да":
-                cur.execute("DELETE FROM expenses")
-                conn.commit()
-                confirm_clear.pop(uid, None)
-                await m.answer("🗑 Все траты удалены.", reply_markup=main_kb())
-            else:
-                confirm_clear.pop(uid, None)
-                await m.answer("Отменено.", reply_markup=main_kb())
         return
 
     if uid in delete_wait:
@@ -299,21 +266,29 @@ async def handle_sms(m: types.Message):
         delete_wait.pop(uid, None)
         return
 
-    if text == "Отмена":
-        await m.answer("Что сделать?", reply_markup=cancel_kb())
-        return
-
-    if text == "Очистить всё":
-        confirm_clear[uid] = 1
-        await m.answer("Вы в трезвом уме?", reply_markup=yes_no_kb())
+    if text == "🗑 Очистка":
+        await m.answer("Что сделать?", reply_markup=clear_kb())
         return
 
     if text == "Очистить чат":
+        # получаем список закреплённых сообщений
+        pinned_ids = set()
+        try:
+            chat = await bot.get_chat(m.chat.id)
+            if chat.pinned_message:
+                pinned_ids.add(chat.pinned_message.message_id)
+        except Exception:
+            pass
+
+        # удаляем последние 100 сообщений, кроме закреплённого
         for msg_id in range(m.message_id, max(m.message_id - 100, 0), -1):
+            if msg_id in pinned_ids:
+                continue
             try:
                 await bot.delete_message(chat_id=m.chat.id, message_id=msg_id)
             except Exception:
                 pass
+
         await m.answer("🧹 Чат очищен (закреплённое оставлено).", reply_markup=main_kb())
         return
 
