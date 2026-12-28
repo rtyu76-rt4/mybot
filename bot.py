@@ -1,4 +1,5 @@
-import asyncio, sqlite3, datetime, re
+import asyncio, sqlite3, datetime, re, threading, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import CommandStart
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -15,6 +16,17 @@ cur.execute("""CREATE TABLE IF NOT EXISTS expenses (
     amount REAL, source TEXT, category TEXT,
     date TEXT)""")
 conn.commit()
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot is running")
+
+def run_dummy_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    server.serve_forever()
 
 def main_kb():
     kb = InlineKeyboardMarkup(row_width=2)
@@ -135,6 +147,7 @@ async def cb(c: types.CallbackQuery):
     await c.answer()
 
 async def main():
+    threading.Thread(target=run_dummy_server, daemon=True).start()
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
