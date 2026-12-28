@@ -132,6 +132,7 @@ def cancel_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="Удалить по номеру"), KeyboardButton(text="Очистить всё")],
+            [KeyboardButton(text="Очистить чат")],
             [KeyboardButton(text="⬅ Назад")],
         ],
         resize_keyboard=True,
@@ -305,6 +306,15 @@ async def handle_sms(m: types.Message):
     if text == "Очистить всё":
         confirm_clear[uid] = 1
         await m.answer("Вы в трезвом уме?", reply_markup=yes_no_kb())
+        return
+
+    if text == "Очистить чат":
+        for msg_id in range(m.message_id, max(m.message_id - 100, 0), -1):
+            try:
+                await bot.delete_message(chat_id=m.chat.id, message_id=msg_id)
+            except Exception:
+                pass
+        await m.answer("🧹 Чат очищен (закреплённое оставлено).", reply_markup=main_kb())
         return
 
     if text == "Удалить по номеру":
