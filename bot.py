@@ -29,11 +29,26 @@ CREATE TABLE IF NOT EXISTS expenses (
     date TEXT
 )
 """)
+cur.execute("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
+cur.execute("CREATE TABLE IF NOT EXISTS persons (name TEXT PRIMARY KEY)")
 conn.commit()
+
+cur.execute("SELECT COUNT(*) FROM categories")
+if cur.fetchone()[0] == 0:
+    for c in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Кружки", "Медицина", "Другое"]:
+        cur.execute("INSERT INTO categories(name) VALUES(?)", (c,))
+    conn.commit()
+
+cur.execute("SELECT COUNT(*) FROM persons")
+if cur.fetchone()[0] == 0:
+    for p in ["Семья", "Арина"]:
+        cur.execute("INSERT INTO persons(name) VALUES(?)", (p,))
+    conn.commit()
 
 pending = {}
 delete_wait = {}
 confirm_clear = {}
+settings_state = {}
 
 NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
 
@@ -67,7 +82,8 @@ def main_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
-            [KeyboardButton(text="За месяц"), KeyboardButton(text="Отмена")],
+            [KeyboardButton(text="За месяц"), KeyboardButton(text="⚙ Настройки")],
+            [KeyboardButton(text="Отмена")],
         ],
         resize_keyboard=True,
         is_persistent=True
@@ -75,27 +91,29 @@ def main_kb():
 
 
 def person_kb():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="Семья"), KeyboardButton(text="Арина")],
-            [KeyboardButton(text="⬅ Назад")],
-        ],
-        resize_keyboard=True,
-        is_persistent=True
-    )
+    cur.execute("SELECT name FROM persons")
+    names = [r[0] for r in cur.fetchall()]
+    rows = []
+    for i in range(0, len(names), 2):
+        row = [KeyboardButton(text=names[i])]
+        if i + 1 < len(names):
+            row.append(KeyboardButton(text=names[i + 1]))
+        rows.append(row)
+    rows.append([KeyboardButton(text="⬅ Назад")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
 
 
 def category_kb():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="Продукты"), KeyboardButton(text="Одежда")],
-            [KeyboardButton(text="Транспорт"), KeyboardButton(text="Развлечения")],
-            [KeyboardButton(text="Кружки"), KeyboardButton(text="Медицина")],
-            [KeyboardButton(text="Другое"), KeyboardButton(text="⬅ Назад")],
-        ],
-        resize_keyboard=True,
-        is_persistent=True
-    )
+    cur.execute("SELECT name FROM categories")
+    names = [r[0] for r in cur.fetchall()]
+    rows = []
+    for i in range(0, len(names), 2):
+        row = [KeyboardButton(text=names[i])]
+        if i + 1 < len(names):
+            row.append(KeyboardButton(text=names[i + 1]))
+        rows.append(row)
+    rows.append([KeyboardButton(text="⬅ Назад")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
 
 
 def amount_kb():
@@ -125,6 +143,18 @@ def yes_no_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="Да"), KeyboardButton(text="Нет")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def settings_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Добавить категорию"), KeyboardButton(text="Удалить категорию")],
+            [KeyboardButton(text="Добавить человека"), KeyboardButton(text="Удалить человека")],
+            [KeyboardButton(text="⬅ Назад")],
         ],
         resize_keyboard=True,
         is_persistent=True
@@ -162,13 +192,76 @@ async def handle_sms(m: types.Message):
     low = text.lower()
     uid = m.from_user.id
 
+    # ---------- НАСТРОЙКИ ----------
+    if text == "⚙ Настройки":
+        settings_state[uid] = "menu"
+        await m.answer("Настройки бота:", reply_markup=settings_kb())
+        return
+
+    if settings_state.get(uid):
+        st = settings_state[uid]
+
+        if text == "⬅ Назад":
+            settings_state.pop(uid, None)
+            await m.answer("Главное меню:", reply_markup=main_kb())
+            return
+
+        if st == "menu":
+            if text == "Добавить категорию":
+                settings_state[uid] = "add_category"
+                await m.answer("Напиши название новой категории:")
+            elif text == "Удалить категорию":
+                settings_state[uid] = "del_category"
+                cur.execute("SELECT name FROM categories")
+                cats = [r[0] for r in cur.fetchall()]
+                await m.answer("Напиши название категории, которую удалить:\n" + "\n".join(cats))
+            elif text == "Добавить человека":
+                settings_state[uid] = "add_person"
+                await m.answer("Напиши имя нового человека (например, Лина):")
+            elif text == "Удалить человека":
+                settings_state[uid] = "del_person"
+                cur.execute("SELECT name FROM persons")
+                ps = [r[0] for r in cur.fetchall()]
+                await m.answer("Напиши имя, которое удалить:\n" + "\n".join(ps))
+            else:
+                await m.answer("Выбери пункт из меню настроек:", reply_markup=settings_kb())
+            return
+
+        if st == "add_category":
+            cur.execute("INSERT OR IGNORE INTO categories(name) VALUES(?)", (text,))
+            conn.commit()
+            settings_state[uid] = "menu"
+            await m.answer(f"✅ Категория «{text}» добавлена.", reply_markup=settings_kb())
+            return
+
+        if st == "del_category":
+            cur.execute("DELETE FROM categories WHERE name=?", (text,))
+            conn.commit()
+            settings_state[uid] = "menu"
+            await m.answer(f"🗑 Категория «{text}» удалена (если была).", reply_markup=settings_kb())
+            return
+
+        if st == "add_person":
+            cur.execute("INSERT OR IGNORE INTO persons(name) VALUES(?)", (text,))
+            conn.commit()
+            settings_state[uid] = "menu"
+            await m.answer(f"✅ Человек «{text}» добавлен.", reply_markup=settings_kb())
+            return
+
+        if st == "del_person":
+            cur.execute("DELETE FROM persons WHERE name=?", (text,))
+            conn.commit()
+            settings_state[uid] = "menu"
+            await m.answer(f"🗑 Человек «{text}» удалён (если был).", reply_markup=settings_kb())
+            return
+
+    # ---------- ОБЫЧНАЯ ЛОГИКА ----------
     if text == "⬅ Назад":
         delete_wait.pop(uid, None)
         confirm_clear.pop(uid, None)
         await m.answer("Главное меню:", reply_markup=main_kb())
         return
 
-    # двойное подтверждение очистки
     if uid in confirm_clear:
         step = confirm_clear[uid]
         if step == 1:
@@ -189,7 +282,6 @@ async def handle_sms(m: types.Message):
                 await m.answer("Отменено.", reply_markup=main_kb())
         return
 
-    # удаление по номеру
     if uid in delete_wait:
         if not text.isdigit():
             await m.answer("Введи номер траты (число):")
@@ -233,12 +325,16 @@ async def handle_sms(m: types.Message):
         await m.answer("Кому относится трата?", reply_markup=person_kb())
         return
 
-    if text in ["Семья", "Арина"]:
+    cur.execute("SELECT name FROM persons")
+    persons = [r[0] for r in cur.fetchall()]
+    if text in persons:
         pending[uid] = {"person": text}
         await m.answer(f"Профиль: {text}.\nВыбери категорию:", reply_markup=category_kb())
         return
 
-    if text in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Кружки", "Медицина", "Другое"]:
+    cur.execute("SELECT name FROM categories")
+    cats = [r[0] for r in cur.fetchall()]
+    if text in cats:
         if uid not in pending:
             pending[uid] = {"person": "Семья"}
         pending[uid]["category"] = text
@@ -267,16 +363,12 @@ async def handle_sms(m: types.Message):
             (now.strftime("%Y-%m"),),
         )
         rows = cur.fetchall()
-
         total = 0
         lines = [f"📊 За {now.strftime('%m.%Y')}:"]
         src_names = {"card": "безнал", "cash": "наличные", "transfer": "перевод"}
-
         for src, cat, person, s in rows:
             total += s
-            src_name = src_names.get(src, src)
-            lines.append(f"{person} — {cat} ({src_name}): {s:.2f} ₽")
-
+            lines.append(f"{person} — {cat} ({src_names.get(src, src)}): {s:.2f} ₽")
         lines.append(f"💰 Итого: {total:.2f} ₽")
         await m.answer("\n".join(lines))
         return
