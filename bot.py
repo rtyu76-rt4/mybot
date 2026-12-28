@@ -121,12 +121,12 @@ async def handle_sms(m: types.Message):
         return
 
     if text == "📊 Посмотреть траты":
-        cur.execute("SELECT amount, source, category, date FROM expenses ORDER BY id DESC LIMIT 5")
+        cur.execute("SELECT amount, source, category, date FROM expenses ORDER BY id DESC LIMIT 10")
         rows = cur.fetchall()
         if not rows:
             await m.answer("Пока нет записей")
         else:
-            lines = ["📋 Последние 5 трат:"]
+            lines = ["📋 Последние 10 трат:"]
             for amount, source, category, date in rows:
                 name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
                 lines.append(f"{date[:16]} — {amount} ₽ ({name}, {category})")
