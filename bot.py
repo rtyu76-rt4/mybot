@@ -47,15 +47,15 @@ def run_dummy_server():
 def main_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="+ Add expense", callback_data="menu_add"),
-            InlineKeyboardButton(text="View expenses", callback_data="menu_view"),
+            InlineKeyboardButton(text="➕ Добавить трату", callback_data="menu_add"),
+            InlineKeyboardButton(text="📊 Посмотреть траты", callback_data="menu_view"),
         ],
         [
-            InlineKeyboardButton(text="Month", callback_data="month"),
-            InlineKeyboardButton(text="Undo", callback_data="undo"),
+            InlineKeyboardButton(text="За месяц", callback_data="month"),
+            InlineKeyboardButton(text="Отмена", callback_data="undo"),
         ],
         [
-            InlineKeyboardButton(text="Export", callback_data="export"),
+            InlineKeyboardButton(text="Экспорт", callback_data="export"),
         ],
     ])
 
@@ -63,22 +63,22 @@ def main_kb():
 def add_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="+100 cash", callback_data="add_100"),
-            InlineKeyboardButton(text="+500 cash", callback_data="add_500"),
+            InlineKeyboardButton(text="+100 нал", callback_data="add_100"),
+            InlineKeyboardButton(text="+500 нал", callback_data="add_500"),
         ],
         [
-            InlineKeyboardButton(text="+1000 cash", callback_data="add_1000"),
-            InlineKeyboardButton(text="Custom amount", callback_data="add_custom"),
+            InlineKeyboardButton(text="+1000 нал", callback_data="add_1000"),
+            InlineKeyboardButton(text="Своя сумма", callback_data="add_custom"),
         ],
         [
-            InlineKeyboardButton(text="Back", callback_data="back"),
+            InlineKeyboardButton(text="⬅ Назад", callback_data="back"),
         ],
     ])
 
 
 @dp.message(CommandStart())
 async def start(m: types.Message):
-    await m.answer("Finance bot started.\nUse buttons below.", reply_markup=main_kb())
+    await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
 
 
 @dp.message()
@@ -89,16 +89,16 @@ async def handle_sms(m: types.Message):
 
     match = re.search(r"(\d+[.,]?\d*)", text)
     if not match:
-        await m.answer("Amount not recognized. Example: 500 cash or 300 transfer")
+        await m.answer("Не понял сумму. Напиши, например: «500 нал» или «300 перевод»")
         return
 
     amount = float(match.group(1).replace(",", "."))
 
-    if "cash" in text:
+    if "нал" in text:
         source = "cash"
-    elif "transfer" in text or "p2p" in text or "sbp" in text:
+    elif "перевод" in text or "перев" in text or "сбп" in text:
         source = "transfer"
-    elif "rub" in text or "₽" in text or "rur" in text:
+    elif "руб" in text or "₽" in text or "rub" in text:
         source = "card"
     else:
         source = "cash"
@@ -110,14 +110,14 @@ async def handle_sms(m: types.Message):
             m.from_user.username,
             amount,
             source,
-            "general",
+            "общее",
             datetime.datetime.now().isoformat(),
         ),
     )
     conn.commit()
 
-    label = {"card": "Card", "cash": "Cash", "transfer": "Transfer"}[source]
-    await m.answer(f"Saved: {amount} RUB ({label})")
+    label = {"card": "Карта", "cash": "Наличные", "transfer": "Перевод"}[source]
+    await m.answer(f"✅ Записано: {amount} ₽ ({label})")
 
 
 @dp.callback_query()
@@ -125,26 +125,26 @@ async def cb(c: types.CallbackQuery):
     d = c.data
 
     if d == "menu_add":
-        await c.message.answer("Choose amount:", reply_markup=add_kb())
+        await c.message.answer("Выбери сумму:", reply_markup=add_kb())
 
     elif d == "menu_view":
         cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 10")
         rows = cur.fetchall()
         if not rows:
-            await c.message.answer("No records yet")
+            await c.message.answer("Пока нет записей")
         else:
-            lines = ["Last expenses:"]
+            lines = ["📋 Последние траты:"]
             for amount, source, date in rows:
-                name = {"card": "Card", "cash": "Cash", "transfer": "Transfer"}.get(source, source)
-                lines.append(f"{date[:16]} - {amount} RUB ({name})")
+                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
+                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
             await c.message.answer("\n".join(lines))
 
     elif d == "back":
-        await c.message.answer("Main menu:", reply_markup=main_kb())
+        await c.message.answer("Главное меню:", reply_markup=main_kb())
 
     elif d.startswith("add_"):
         if d == "add_custom":
-            await c.message.answer("Type amount, e.g. 450")
+            await c.message.answer("Напиши сумму, например: 450")
             return
         amount = float(d.split("_")[1])
         cur.execute(
@@ -154,12 +154,12 @@ async def cb(c: types.CallbackQuery):
                 c.from_user.username,
                 amount,
                 "cash",
-                "general",
+                "общее",
                 datetime.datetime.now().isoformat(),
             ),
         )
         conn.commit()
-        await c.message.answer(f"Cash: {amount} RUB")
+        await c.message.answer(f"✅ Наличные: {amount} ₽")
 
     elif d == "month":
         now = datetime.datetime.now()
@@ -170,17 +170,17 @@ async def cb(c: types.CallbackQuery):
         )
         rows = cur.fetchall()
         total = sum(r[1] for r in rows)
-        lines = [f"Month {now.strftime('%m.%Y')}:"]
+        lines = [f"📊 За {now.strftime('%m.%Y')}:"]
         for src, s in rows:
-            name = {"card": "Card", "cash": "Cash", "transfer": "Transfers"}.get(src, src)
-            lines.append(f"{name}: {s:.2f} RUB")
-        lines.append(f"Total: {total:.2f} RUB")
+            name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
+            lines.append(f"{name}: {s:.2f} ₽")
+        lines.append(f"💰 Итого: {total:.2f} ₽")
         await c.message.answer("\n".join(lines))
 
     elif d == "undo":
         cur.execute("DELETE FROM expenses WHERE id=(SELECT MAX(id) FROM expenses)")
         conn.commit()
-        await c.message.answer("Last record deleted")
+        await c.message.answer("🗑 Последняя запись удалена")
 
     elif d == "export":
         cur.execute("SELECT * FROM expenses ORDER BY date")
