@@ -65,11 +65,11 @@ def main_kb():
 def add_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="+100 нал", callback_data="add_100"),
-            InlineKeyboardButton(text="+500 нал", callback_data="add_500"),
+            InlineKeyboardButton(text="+100", callback_data="add_100"),
+            InlineKeyboardButton(text="+500", callback_data="add_500"),
         ],
         [
-            InlineKeyboardButton(text="+1000 нал", callback_data="add_1000"),
+            InlineKeyboardButton(text="+1000", callback_data="add_1000"),
             InlineKeyboardButton(text="Своя сумма", callback_data="add_custom"),
         ],
         [
@@ -188,7 +188,7 @@ async def cb(c: types.CallbackQuery):
             ),
         )
         conn.commit()
-        await c.message.answer(f"✅ Наличные: {amount} ₽")
+        await c.message.answer(f"✅ Записано: {amount} ₽ (Наличные)")
 
     elif d == "month":
         now = datetime.datetime.now()
