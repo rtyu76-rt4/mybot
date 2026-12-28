@@ -174,7 +174,7 @@ async def handle_sms(m: types.Message):
         if step == 1:
             if text == "Да":
                 confirm_clear[uid] = 2
-                await m.answer("Вы уверены? Да / Нет", reply_markup=yes_no_kb())
+                await m.answer("Вы уверены?", reply_markup=yes_no_kb())
             else:
                 confirm_clear.pop(uid, None)
                 await m.answer("Отменено.", reply_markup=main_kb())
@@ -212,7 +212,7 @@ async def handle_sms(m: types.Message):
 
     if text == "Очистить всё":
         confirm_clear[uid] = 1
-        await m.answer("Вы в трезвом уме? Да / Нет", reply_markup=yes_no_kb())
+        await m.answer("Вы в трезвом уме?", reply_markup=yes_no_kb())
         return
 
     if text == "Удалить по номеру":
