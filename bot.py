@@ -50,7 +50,6 @@ def run_dummy_server():
 def main_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="Старт")],
             [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
             [KeyboardButton(text="За месяц"), KeyboardButton(text="Отмена")],
         ],
@@ -105,7 +104,7 @@ def detect_category(text):
         return "Транспорт"
     if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
         return "Развлечения"
-    if any(w in t for w in ["кружок", "кружки", "секция", "спорт", "школа", "доп"]):
+    if any(w in t for w in ["кружок", "кружки", "секция", "школа", "доп"]):
         return "Кружки"
     if any(w in t for w in ["аптек", "мед", "клиник", "врач", "больниц", "стоматолог"]):
         return "Медицина"
@@ -124,10 +123,6 @@ async def handle_sms(m: types.Message):
         return
 
     low = text.lower()
-
-    if text == "Старт":
-        await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
-        return
 
     if text == "⬅ Назад":
         await m.answer("Главное меню:", reply_markup=main_kb())
