@@ -56,9 +56,6 @@ def main_kb():
             InlineKeyboardButton(text="За месяц", callback_data="month"),
             InlineKeyboardButton(text="Отмена", callback_data="undo"),
         ],
-        [
-            InlineKeyboardButton(text="Экспорт", callback_data="export"),
-        ],
     ])
 
 
@@ -193,31 +190,41 @@ async def cb(c: types.CallbackQuery):
     elif d == "month":
         now = datetime.datetime.now()
         cur.execute(
-            """SELECT source, SUM(amount) FROM expenses
+            """SELECT source, SUM(amount), COUNT(*) FROM expenses
                WHERE strftime('%Y-%m', date)=? GROUP BY source""",
             (now.strftime("%Y-%m"),),
         )
         rows = cur.fetchall()
+
+        cur.execute(
+            "SELECT amount, source, date FROM expenses WHERE strftime('%Y-%m', date)=? ORDER BY id DESC",
+            (now.strftime("%Y-%m"),),
+        )
+        all_rows = cur.fetchall()
+
         total = sum(r[1] for r in rows)
+        count = sum(r[2] for r in rows)
+
         lines = [f"📊 За {now.strftime('%m.%Y')}:"]
-        for src, s in rows:
+        for src, s, cnt in rows:
             name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
-            lines.append(f"{name}: {s:.2f} ₽")
-        lines.append(f"💰 Итого: {total:.2f} ₽")
+            lines.append(f"{name}: {s:.2f} ₽ ({cnt} шт.)")
+
+        if all_rows:
+            lines.append("")
+            lines.append("Последние записи:")
+            for amount, source, date in all_rows[:10]:
+                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
+                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
+
+        lines.append("")
+        lines.append(f"💰 Итого: {total:.2f} ₽ ({count} шт.)")
         await c.message.answer("\n".join(lines))
 
     elif d == "undo":
         cur.execute("DELETE FROM expenses WHERE id=(SELECT MAX(id) FROM expenses)")
         conn.commit()
         await c.message.answer("🗑 Последняя запись удалена")
-
-    elif d == "export":
-        cur.execute("SELECT * FROM expenses ORDER BY date")
-        rows = cur.fetchall()
-        with open("export.csv", "w", encoding="utf-8") as f:
-            for r in rows:
-                f.write(";".join(map(str, r)) + "\n")
-        await c.message.answer_document(open("export.csv", "rb"))
 
     await c.answer()
 
