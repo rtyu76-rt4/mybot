@@ -62,7 +62,9 @@ def category_kb():
         keyboard=[
             [KeyboardButton(text="Продукты"), KeyboardButton(text="Одежда")],
             [KeyboardButton(text="Транспорт"), KeyboardButton(text="Развлечения")],
-            [KeyboardButton(text="Другое"), KeyboardButton(text="⬅ Назад")],
+            [KeyboardButton(text="Кружки"), KeyboardButton(text="Медицина")],
+            [KeyboardButton(text="Арина"), KeyboardButton(text="Другое")],
+            [KeyboardButton(text="⬅ Назад")],
         ],
         resize_keyboard=True,
         is_persistent=True
@@ -91,6 +93,12 @@ def detect_category(text):
         return "Транспорт"
     if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
         return "Развлечения"
+    if any(w in t for w in ["кружок", "кружки", "секция", "спорт", "школа", "доп"]):
+        return "Кружки"
+    if any(w in t for w in ["аптек", "мед", "клиник", "врач", "больниц", "стоматолог"]):
+        return "Медицина"
+    if "арина" in t:
+        return "Арина"
     return "Другое"
 
 
@@ -115,7 +123,7 @@ async def handle_sms(m: types.Message):
         await m.answer("Главное меню:", reply_markup=main_kb())
         return
 
-    if text in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Другое"]:
+    if text in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Кружки", "Медицина", "Арина", "Другое"]:
         pending[m.from_user.id] = {"category": text}
         await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
         return
