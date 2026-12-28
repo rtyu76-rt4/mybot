@@ -1,5 +1,6 @@
 import asyncio, sqlite3, datetime, re
 from aiogram import Bot, Dispatcher, types
+from aiogram.filters import CommandStart
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 TOKEN = "9032724555:AAFnPOlmdbQoIYVEu5EDw4kRBXUdBrd-aAo"
@@ -37,7 +38,7 @@ def add_kb():
     )
     return kb
 
-@dp.message(types.CommandStart())
+@dp.message(CommandStart())
 async def start(m: types.Message):
     await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
 
