@@ -83,25 +83,30 @@ async def start(m: types.Message):
 
 @dp.message()
 async def handle_sms(m: types.Message):
-    text = (m.text or "").strip().lower()
+    text = (m.text or "").strip()
     if not text:
         return
 
-    match = re.search(r"(\d+[.,]?\d*)", text)
+    low = text.lower()
+
+    # отрезаем остаток после "Баланс"
+    main_part = re.split(r"баланс", low)[0]
+
+    # ищем сумму
+    match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:р|руб|rub|₽)", main_part)
     if not match:
         await m.answer("Не понял сумму. Напиши, например: «500 нал» или «300 перевод»")
         return
 
     amount = float(match.group(1).replace(",", "."))
 
-    if "нал" in text:
+    # тип операции
+    if "нал" in low:
         source = "cash"
-    elif "перевод" in text or "перев" in text or "сбп" in text:
+    elif "перевод" in low or "сбп" in low or "p2p" in low:
         source = "transfer"
-    elif "руб" in text or "₽" in text or "rub" in text:
-        source = "card"
     else:
-        source = "cash"
+        source = "card"
 
     cur.execute(
         "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
