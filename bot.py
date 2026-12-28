@@ -49,6 +49,7 @@ def run_dummy_server():
 def main_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
+            [KeyboardButton(text="Старт")],
             [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
             [KeyboardButton(text="За месяц"), KeyboardButton(text="Отмена")],
         ],
@@ -114,6 +115,10 @@ async def handle_sms(m: types.Message):
         return
 
     low = text.lower()
+
+    if text == "Старт":
+        await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
+        return
 
     if text == "➕ Добавить трату":
         await m.answer("Выбери категорию:", reply_markup=category_kb())
