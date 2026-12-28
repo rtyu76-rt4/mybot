@@ -88,7 +88,6 @@ async def handle_sms(m: types.Message):
 
     low = text.lower()
 
-    # если ждём сумму для "Своя сумма"
     if m.from_user.id in pending_amount:
         match = re.search(r"(\d+(?:[.,]\d+)?)", low)
         if not match:
@@ -112,7 +111,6 @@ async def handle_sms(m: types.Message):
         await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
         return
 
-    # иначе SMS от банка
     main_part = re.split(r"баланс", low)[0]
     match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:р|руб|rub|₽)", main_part)
     if not match:
@@ -153,12 +151,12 @@ async def cb(c: types.CallbackQuery):
         await c.message.answer("Выбери сумму:", reply_markup=add_kb())
 
     elif d == "menu_view":
-        cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 10")
+        cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 5")
         rows = cur.fetchall()
         if not rows:
             await c.message.answer("Пока нет записей")
         else:
-            lines = ["📋 Последние траты:"]
+            lines = ["📋 Последние 5 трат:"]
             for amount, source, date in rows:
                 name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
                 lines.append(f"{date[:16]} — {amount} ₽ ({name})")
@@ -190,35 +188,20 @@ async def cb(c: types.CallbackQuery):
     elif d == "month":
         now = datetime.datetime.now()
         cur.execute(
-            """SELECT source, SUM(amount), COUNT(*) FROM expenses
+            """SELECT source, SUM(amount) FROM expenses
                WHERE strftime('%Y-%m', date)=? GROUP BY source""",
             (now.strftime("%Y-%m"),),
         )
         rows = cur.fetchall()
 
-        cur.execute(
-            "SELECT amount, source, date FROM expenses WHERE strftime('%Y-%m', date)=? ORDER BY id DESC",
-            (now.strftime("%Y-%m"),),
-        )
-        all_rows = cur.fetchall()
-
         total = sum(r[1] for r in rows)
-        count = sum(r[2] for r in rows)
 
         lines = [f"📊 За {now.strftime('%m.%Y')}:"]
-        for src, s, cnt in rows:
+        for src, s in rows:
             name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
-            lines.append(f"{name}: {s:.2f} ₽ ({cnt} шт.)")
+            lines.append(f"{name}: {s:.2f} ₽")
 
-        if all_rows:
-            lines.append("")
-            lines.append("Последние записи:")
-            for amount, source, date in all_rows[:10]:
-                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
-                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
-
-        lines.append("")
-        lines.append(f"💰 Итого: {total:.2f} ₽ ({count} шт.)")
+        lines.append(f"💰 Итого: {total:.2f} ₽")
         await c.message.answer("\n".join(lines))
 
     elif d == "undo":
