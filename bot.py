@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import CommandStart
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 
 TOKEN = "9032724555:AAFnPOlmdbQoIYVEu5EDw4kRBXUdBrd-aAo"
 
@@ -47,32 +47,26 @@ def run_dummy_server():
 
 
 def main_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="➕ Добавить трату", callback_data="menu_add"),
-            InlineKeyboardButton(text="📊 Посмотреть траты", callback_data="menu_view"),
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
+            [KeyboardButton(text="За месяц"), KeyboardButton(text="Отмена")],
         ],
-        [
-            InlineKeyboardButton(text="За месяц", callback_data="month"),
-            InlineKeyboardButton(text="Отмена", callback_data="undo"),
-        ],
-    ])
+        resize_keyboard=True,
+        is_persistent=True
+    )
 
 
 def add_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="+100", callback_data="add_100"),
-            InlineKeyboardButton(text="+500", callback_data="add_500"),
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="+100"), KeyboardButton(text="+500")],
+            [KeyboardButton(text="+1000"), KeyboardButton(text="Своя сумма")],
+            [KeyboardButton(text="⬅ Назад")],
         ],
-        [
-            InlineKeyboardButton(text="+1000", callback_data="add_1000"),
-            InlineKeyboardButton(text="Своя сумма", callback_data="add_custom"),
-        ],
-        [
-            InlineKeyboardButton(text="⬅ Назад", callback_data="back"),
-        ],
-    ])
+        resize_keyboard=True,
+        is_persistent=True
+    )
 
 
 @dp.message(CommandStart())
@@ -88,14 +82,53 @@ async def handle_sms(m: types.Message):
 
     low = text.lower()
 
-    if m.from_user.id in pending_amount:
-        match = re.search(r"(\d+(?:[.,]\d+)?)", low)
-        if not match:
-            await m.answer("Введи просто число, например: 450")
-            return
-        amount = float(match.group(1).replace(",", "."))
-        pending_amount.pop(m.from_user.id, None)
+    # кнопки главного меню
+    if text == "➕ Добавить трату":
+        await m.answer("Выбери сумму:", reply_markup=add_kb())
+        return
 
+    if text == "⬅ Назад":
+        await m.answer("Главное меню:", reply_markup=main_kb())
+        return
+
+    if text == "📊 Посмотреть траты":
+        cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 5")
+        rows = cur.fetchall()
+        if not rows:
+            await m.answer("Пока нет записей")
+        else:
+            lines = ["📋 Последние 5 трат:"]
+            for amount, source, date in rows:
+                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
+                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
+            await m.answer("\n".join(lines))
+        return
+
+    if text == "За месяц":
+        now = datetime.datetime.now()
+        cur.execute(
+            """SELECT source, SUM(amount) FROM expenses
+               WHERE strftime('%Y-%m', date)=? GROUP BY source""",
+            (now.strftime("%Y-%m"),),
+        )
+        rows = cur.fetchall()
+        total = sum(r[1] for r in rows)
+        lines = [f"📊 За {now.strftime('%m.%Y')}:"]
+        for src, s in rows:
+            name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
+            lines.append(f"{name}: {s:.2f} ₽")
+        lines.append(f"💰 Итого: {total:.2f} ₽")
+        await m.answer("\n".join(lines))
+        return
+
+    if text == "Отмена":
+        cur.execute("DELETE FROM expenses WHERE id=(SELECT MAX(id) FROM expenses)")
+        conn.commit()
+        await m.answer("🗑 Последняя запись удалена")
+        return
+
+    if text.startswith("+") and text[1:].isdigit():
+        amount = float(text[1:])
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
             (
@@ -111,10 +144,39 @@ async def handle_sms(m: types.Message):
         await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
         return
 
+    if text == "Своя сумма":
+        pending_amount[m.from_user.id] = True
+        await m.answer("Введи сумму (только число), например: 450")
+        return
+
+    # ждём сумму для "Своя сумма"
+    if m.from_user.id in pending_amount:
+        match = re.search(r"(\d+(?:[.,]\d+)?)", low)
+        if not match:
+            await m.answer("Введи просто число, например: 450")
+            return
+        amount = float(match.group(1).replace(",", "."))
+        pending_amount.pop(m.from_user.id, None)
+        cur.execute(
+            "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
+            (
+                m.from_user.id,
+                m.from_user.username,
+                amount,
+                "cash",
+                "общее",
+                datetime.datetime.now().isoformat(),
+            ),
+        )
+        conn.commit()
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
+        return
+
+    # SMS от банка
     main_part = re.split(r"баланс", low)[0]
     match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:р|руб|rub|₽)", main_part)
     if not match:
-        await m.answer("Не понял сумму. Напиши, например: «450» или пришли SMS от банка")
+        await m.answer("Не понял сумму.")
         return
 
     amount = float(match.group(1).replace(",", "."))
@@ -141,75 +203,6 @@ async def handle_sms(m: types.Message):
 
     label = {"card": "Карта", "cash": "Наличные", "transfer": "Перевод"}[source]
     await m.answer(f"✅ Записано: {amount} ₽ ({label})")
-
-
-@dp.callback_query()
-async def cb(c: types.CallbackQuery):
-    d = c.data
-
-    if d == "menu_add":
-        await c.message.answer("Выбери сумму:", reply_markup=add_kb())
-
-    elif d == "menu_view":
-        cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 5")
-        rows = cur.fetchall()
-        if not rows:
-            await c.message.answer("Пока нет записей")
-        else:
-            lines = ["📋 Последние 5 трат:"]
-            for amount, source, date in rows:
-                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
-                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
-            await c.message.answer("\n".join(lines))
-
-    elif d == "back":
-        await c.message.answer("Главное меню:", reply_markup=main_kb())
-
-    elif d == "add_custom":
-        pending_amount[c.from_user.id] = True
-        await c.message.answer("Введи сумму (только число), например: 450")
-
-    elif d.startswith("add_"):
-        amount = float(d.split("_")[1])
-        cur.execute(
-            "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
-            (
-                c.from_user.id,
-                c.from_user.username,
-                amount,
-                "cash",
-                "общее",
-                datetime.datetime.now().isoformat(),
-            ),
-        )
-        conn.commit()
-        await c.message.answer(f"✅ Записано: {amount} ₽ (Наличные)")
-
-    elif d == "month":
-        now = datetime.datetime.now()
-        cur.execute(
-            """SELECT source, SUM(amount) FROM expenses
-               WHERE strftime('%Y-%m', date)=? GROUP BY source""",
-            (now.strftime("%Y-%m"),),
-        )
-        rows = cur.fetchall()
-
-        total = sum(r[1] for r in rows)
-
-        lines = [f"📊 За {now.strftime('%m.%Y')}:"]
-        for src, s in rows:
-            name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
-            lines.append(f"{name}: {s:.2f} ₽")
-
-        lines.append(f"💰 Итого: {total:.2f} ₽")
-        await c.message.answer("\n".join(lines))
-
-    elif d == "undo":
-        cur.execute("DELETE FROM expenses WHERE id=(SELECT MAX(id) FROM expenses)")
-        conn.commit()
-        await c.message.answer("🗑 Последняя запись удалена")
-
-    await c.answer()
 
 
 async def main():
