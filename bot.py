@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS expenses (
 """)
 conn.commit()
 
+pending_amount = {}
+
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -89,18 +91,39 @@ async def handle_sms(m: types.Message):
 
     low = text.lower()
 
-    # отрезаем остаток после "Баланс"
-    main_part = re.split(r"баланс", low)[0]
+    # если ждём сумму для "Своя сумма"
+    if m.from_user.id in pending_amount:
+        match = re.search(r"(\d+(?:[.,]\d+)?)", low)
+        if not match:
+            await m.answer("Введи просто число, например: 450")
+            return
+        amount = float(match.group(1).replace(",", "."))
+        pending_amount.pop(m.from_user.id, None)
 
-    # ищем сумму
+        cur.execute(
+            "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
+            (
+                m.from_user.id,
+                m.from_user.username,
+                amount,
+                "cash",
+                "общее",
+                datetime.datetime.now().isoformat(),
+            ),
+        )
+        conn.commit()
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
+        return
+
+    # иначе SMS от банка
+    main_part = re.split(r"баланс", low)[0]
     match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:р|руб|rub|₽)", main_part)
     if not match:
-        await m.answer("Не понял сумму. Напиши, например: «500 нал» или «300 перевод»")
+        await m.answer("Не понял сумму. Напиши, например: «450» или пришли SMS от банка")
         return
 
     amount = float(match.group(1).replace(",", "."))
 
-    # тип операции
     if "нал" in low:
         source = "cash"
     elif "перевод" in low or "сбп" in low or "p2p" in low:
@@ -147,10 +170,11 @@ async def cb(c: types.CallbackQuery):
     elif d == "back":
         await c.message.answer("Главное меню:", reply_markup=main_kb())
 
+    elif d == "add_custom":
+        pending_amount[c.from_user.id] = True
+        await c.message.answer("Введи сумму (только число), например: 450")
+
     elif d.startswith("add_"):
-        if d == "add_custom":
-            await c.message.answer("Напиши сумму, например: 450")
-            return
         amount = float(d.split("_")[1])
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
