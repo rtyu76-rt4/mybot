@@ -33,6 +33,9 @@ conn.commit()
 
 pending = {}
 
+# Новосибирск (UTC+7)
+NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
+
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -45,6 +48,10 @@ def run_dummy_server():
     port = int(os.environ.get("PORT", 10000))
     server = HTTPServer(("0.0.0.0", port), Handler)
     server.serve_forever()
+
+
+def now_nsk():
+    return datetime.datetime.now(NOVOSIB)
 
 
 def main_kb():
@@ -111,6 +118,14 @@ def detect_category(text):
     return "Другое"
 
 
+def fmt_date(date_str):
+    try:
+        dt = datetime.datetime.fromisoformat(date_str).astimezone(NOVOSIB)
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        return date_str.replace("T", " ")[:16]
+
+
 @dp.message(CommandStart())
 async def start(m: types.Message):
     await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
@@ -153,12 +168,12 @@ async def handle_sms(m: types.Message):
             lines = ["📋 Последние 10 трат:"]
             for amount, source, category, person, date in rows:
                 name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
-                lines.append(f"{date[:16]} — {amount} ₽ ({name}, {category}, {person})")
+                lines.append(f"{fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
             await m.answer("\n".join(lines))
         return
 
     if text == "За месяц":
-        now = datetime.datetime.now()
+        now = now_nsk()
         cur.execute(
             """SELECT source, category, person, SUM(amount) FROM expenses
                WHERE strftime('%Y-%m', date)=? GROUP BY source, category, person
@@ -197,7 +212,7 @@ async def handle_sms(m: types.Message):
         person = pending.get(m.from_user.id, {}).get("person", "Семья")
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
-            (m.from_user.id, m.from_user.username, amount, "cash", cat, person, datetime.datetime.now().isoformat()),
+            (m.from_user.id, m.from_user.username, amount, "cash", cat, person, now_nsk().isoformat()),
         )
         conn.commit()
         pending.pop(m.from_user.id, None)
@@ -221,7 +236,7 @@ async def handle_sms(m: types.Message):
         pending.pop(m.from_user.id, None)
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
-            (m.from_user.id, m.from_user.username, amount, "cash", cat, person, datetime.datetime.now().isoformat()),
+            (m.from_user.id, m.from_user.username, amount, "cash", cat, person, now_nsk().isoformat()),
         )
         conn.commit()
         await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, {person})", reply_markup=main_kb())
@@ -247,7 +262,7 @@ async def handle_sms(m: types.Message):
 
     cur.execute(
         "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
-        (m.from_user.id, m.from_user.username, amount, source, category, "Семья", datetime.datetime.now().isoformat()),
+        (m.from_user.id, m.from_user.username, amount, source, category, "Семья", now_nsk().isoformat()),
     )
     conn.commit()
 
