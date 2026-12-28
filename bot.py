@@ -136,16 +136,27 @@ async def handle_sms(m: types.Message):
     if text == "За месяц":
         now = datetime.datetime.now()
         cur.execute(
-            """SELECT source, SUM(amount) FROM expenses
-               WHERE strftime('%Y-%m', date)=? GROUP BY source""",
+            """SELECT source, category, SUM(amount) FROM expenses
+               WHERE strftime('%Y-%m', date)=? GROUP BY source, category
+               ORDER BY source, category""",
             (now.strftime("%Y-%m"),),
         )
         rows = cur.fetchall()
-        total = sum(r[1] for r in rows)
+
+        total = 0
         lines = [f"📊 За {now.strftime('%m.%Y')}:"]
-        for src, s in rows:
-            name = {"card": "Карта", "cash": "Наличные", "transfer": "Переводы"}.get(src, src)
-            lines.append(f"{name}: {s:.2f} ₽")
+
+        src_names = {
+            "card": "безнал",
+            "cash": "наличные",
+            "transfer": "перевод",
+        }
+
+        for src, cat, s in rows:
+            total += s
+            src_name = src_names.get(src, src)
+            lines.append(f"{cat} ({src_name}): {s:.2f} ₽")
+
         lines.append(f"💰 Итого: {total:.2f} ₽")
         await m.answer("\n".join(lines))
         return
