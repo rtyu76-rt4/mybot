@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import CommandStart
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 
 TOKEN = "9032724555:AAFnPOlmdbQoIYVEu5EDw4kRBXUdBrd-aAo"
 
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS expenses (
 """)
 conn.commit()
 
-pending_amount = {}
+pending = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -57,7 +57,19 @@ def main_kb():
     )
 
 
-def add_kb():
+def category_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Продукты"), KeyboardButton(text="Одежда")],
+            [KeyboardButton(text="Транспорт"), KeyboardButton(text="Развлечения")],
+            [KeyboardButton(text="Другое"), KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def amount_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="+100"), KeyboardButton(text="+500")],
@@ -67,6 +79,19 @@ def add_kb():
         resize_keyboard=True,
         is_persistent=True
     )
+
+
+def detect_category(text):
+    t = text.lower()
+    if any(w in t for w in ["prod", "маг", "пятёроч", "пятероч", "лента", "ашан", "вкус", "перекрёсток", "перекресток", "сбермаркет", "самокат", "продукт"]):
+        return "Продукты"
+    if any(w in t for w in ["одежд", "обув", "zara", "h&m", "wildberries", "ozon", "lamoda", "спортмастер"]):
+        return "Одежда"
+    if any(w in t for w in ["такси", "яндекс", "uber", "метро", "автобус", "транспорт", "бензин", "азс"]):
+        return "Транспорт"
+    if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
+        return "Развлечения"
+    return "Другое"
 
 
 @dp.message(CommandStart())
@@ -82,25 +107,29 @@ async def handle_sms(m: types.Message):
 
     low = text.lower()
 
-    # кнопки главного меню
     if text == "➕ Добавить трату":
-        await m.answer("Выбери сумму:", reply_markup=add_kb())
+        await m.answer("Выбери категорию:", reply_markup=category_kb())
         return
 
     if text == "⬅ Назад":
         await m.answer("Главное меню:", reply_markup=main_kb())
         return
 
+    if text in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Другое"]:
+        pending[m.from_user.id] = {"category": text}
+        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
+        return
+
     if text == "📊 Посмотреть траты":
-        cur.execute("SELECT amount, source, date FROM expenses ORDER BY id DESC LIMIT 5")
+        cur.execute("SELECT amount, source, category, date FROM expenses ORDER BY id DESC LIMIT 5")
         rows = cur.fetchall()
         if not rows:
             await m.answer("Пока нет записей")
         else:
             lines = ["📋 Последние 5 трат:"]
-            for amount, source, date in rows:
+            for amount, source, category, date in rows:
                 name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
-                lines.append(f"{date[:16]} — {amount} ₽ ({name})")
+                lines.append(f"{date[:16]} — {amount} ₽ ({name}, {category})")
             await m.answer("\n".join(lines))
         return
 
@@ -129,47 +158,36 @@ async def handle_sms(m: types.Message):
 
     if text.startswith("+") and text[1:].isdigit():
         amount = float(text[1:])
+        cat = pending.get(m.from_user.id, {}).get("category", "Другое")
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
-            (
-                m.from_user.id,
-                m.from_user.username,
-                amount,
-                "cash",
-                "общее",
-                datetime.datetime.now().isoformat(),
-            ),
+            (m.from_user.id, m.from_user.username, amount, "cash", cat, datetime.datetime.now().isoformat()),
         )
         conn.commit()
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
+        pending.pop(m.from_user.id, None)
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
         return
 
     if text == "Своя сумма":
-        pending_amount[m.from_user.id] = True
+        if m.from_user.id not in pending:
+            pending[m.from_user.id] = {"category": "Другое"}
         await m.answer("Введи сумму (только число), например: 450")
         return
 
-    # ждём сумму для "Своя сумма"
-    if m.from_user.id in pending_amount:
+    if m.from_user.id in pending:
         match = re.search(r"(\d+(?:[.,]\d+)?)", low)
         if not match:
             await m.answer("Введи просто число, например: 450")
             return
         amount = float(match.group(1).replace(",", "."))
-        pending_amount.pop(m.from_user.id, None)
+        cat = pending[m.from_user.id].get("category", "Другое")
+        pending.pop(m.from_user.id, None)
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
-            (
-                m.from_user.id,
-                m.from_user.username,
-                amount,
-                "cash",
-                "общее",
-                datetime.datetime.now().isoformat(),
-            ),
+            (m.from_user.id, m.from_user.username, amount, "cash", cat, datetime.datetime.now().isoformat()),
         )
         conn.commit()
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные)")
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
         return
 
     # SMS от банка
@@ -188,21 +206,16 @@ async def handle_sms(m: types.Message):
     else:
         source = "card"
 
+    category = detect_category(text)
+
     cur.execute(
         "INSERT INTO expenses(user_id,username,amount,source,category,date) VALUES(?,?,?,?,?,?)",
-        (
-            m.from_user.id,
-            m.from_user.username,
-            amount,
-            source,
-            "общее",
-            datetime.datetime.now().isoformat(),
-        ),
+        (m.from_user.id, m.from_user.username, amount, source, category, datetime.datetime.now().isoformat()),
     )
     conn.commit()
 
     label = {"card": "Карта", "cash": "Наличные", "transfer": "Перевод"}[source]
-    await m.answer(f"✅ Записано: {amount} ₽ ({label})")
+    await m.answer(f"✅ Записано: {amount} ₽ ({label}, {category})")
 
 
 async def main():
