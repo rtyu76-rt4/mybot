@@ -33,16 +33,10 @@ cur.execute("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
 cur.execute("CREATE TABLE IF NOT EXISTS persons (name TEXT PRIMARY KEY)")
 conn.commit()
 
-# только нужные категории
 cur.execute("DELETE FROM categories")
 for c in ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт"]:
     cur.execute("INSERT OR IGNORE INTO categories(name) VALUES(?)", (c,))
 conn.commit()
-
-cur.execute("SELECT COUNT(*) FROM persons")
-if cur.fetchone()[0] == 0:
-    cur.execute("INSERT INTO persons(name) VALUES(?)", ("Семья",))
-    conn.commit()
 
 pending = {}
 delete_wait = {}
@@ -200,7 +194,7 @@ async def handle_sms(m: types.Message):
             year_month = f"{now.year}-{month_num:02d}"
 
             cur.execute(
-                """SELECT amount, source, category, person, date FROM expenses
+                """SELECT amount, source, category, date FROM expenses
                    WHERE strftime('%Y-%m', date)=?
                    ORDER BY id DESC""",
                 (year_month,),
@@ -210,9 +204,9 @@ async def handle_sms(m: types.Message):
 
             lines = [f"📋 Траты за {MONTHS[month_num]} {now.year}:"]
             src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
-            for i, (amount, source, category, person, date) in enumerate(rows[:50], 1):
+            for i, (amount, source, category, date) in enumerate(rows[:50], 1):
                 name = src_names.get(source, source)
-                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
+                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
 
             if not rows:
                 lines.append("Нет записей.")
@@ -271,15 +265,15 @@ async def handle_sms(m: types.Message):
         return
 
     if text == "Удалить по номеру":
-        cur.execute("SELECT amount, source, category, person, date FROM expenses ORDER BY id DESC LIMIT 10")
+        cur.execute("SELECT amount, source, category, date FROM expenses ORDER BY id DESC LIMIT 10")
         rows = cur.fetchall()
         if not rows:
             await m.answer("Пока нет записей.", reply_markup=main_kb())
             return
         lines = ["Введи номер траты, которую удалить:"]
-        for i, (amount, source, category, person, date) in enumerate(rows, 1):
+        for i, (amount, source, category, date) in enumerate(rows, 1):
             name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
-            lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
+            lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
         delete_wait[uid] = True
         await m.answer("\n".join(lines))
         return
@@ -290,7 +284,7 @@ async def handle_sms(m: types.Message):
 
     cats = ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт"]
     if text in cats:
-        pending[uid] = {"category": text, "person": "Семья"}
+        pending[uid] = {"category": text}
         await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
         return
 
@@ -298,7 +292,7 @@ async def handle_sms(m: types.Message):
         now = now_nsk()
         year_month = now.strftime("%Y-%m")
         cur.execute(
-            """SELECT amount, source, category, person, date FROM expenses
+            """SELECT amount, source, category, date FROM expenses
                WHERE strftime('%Y-%m', date)=?
                ORDER BY id DESC""",
             (year_month,),
@@ -310,9 +304,9 @@ async def handle_sms(m: types.Message):
         else:
             lines = [f"📋 Траты за {MONTHS[now.month]} {now.year}:"]
             src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
-            for i, (amount, source, category, person, date) in enumerate(rows[:50], 1):
+            for i, (amount, source, category, date) in enumerate(rows[:50], 1):
                 name = src_names.get(source, source)
-                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
+                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
             lines.append(f"💰 Итого: {total:.2f} ₽")
             await m.answer("\n".join(lines))
         return
@@ -354,12 +348,12 @@ async def handle_sms(m: types.Message):
         )
         conn.commit()
         pending.pop(uid, None)
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, Семья)", reply_markup=main_kb())
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
         return
 
     if text == "Своя сумма":
         if uid not in pending:
-            pending[uid] = {"category": "Продукты", "person": "Семья"}
+            pending[uid] = {"category": "Продукты"}
         await m.answer("Введи сумму (только число), например: 450")
         return
 
@@ -376,7 +370,7 @@ async def handle_sms(m: types.Message):
             (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
         )
         conn.commit()
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, Семья)", reply_markup=main_kb())
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
         return
 
     # SMS от банка
@@ -410,7 +404,7 @@ async def handle_sms(m: types.Message):
     conn.commit()
 
     label = {"card": "Карта", "cash": "Наличные", "transfer": "Перевод"}[source]
-    await m.answer(f"✅ Записано: {amount} ₽ ({label}, {category}, Семья)")
+    await m.answer(f"✅ Записано: {amount} ₽ ({label}, {category})")
 
 
 async def main():
