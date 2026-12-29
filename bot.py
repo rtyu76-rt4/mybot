@@ -47,6 +47,7 @@ if cur.fetchone()[0] == 0:
 pending = {}
 delete_wait = {}
 month_wait = {}
+waiting_new_category = {}
 
 NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
 
@@ -94,7 +95,7 @@ def main_kb():
 
 
 def category_kb():
-    cur.execute("SELECT name FROM categories")
+    cur.execute("SELECT name FROM categories ORDER BY name")
     names = [r[0] for r in cur.fetchall()]
     rows = []
     for i in range(0, len(names), 2):
@@ -129,11 +130,22 @@ def clear_kb():
     )
 
 
+def stats_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📊 Показать траты за месяц")],
+            [KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
 def months_kb():
     rows = []
-    nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    for i in range(0, 12, 3):
-        rows.append([KeyboardButton(text=str(n)) for n in nums[i:i + 3]])
+    for i in range(1, 13, 3):
+        row = [KeyboardButton(text=MONTHS[n]) for n in range(i, i + 3)]
+        rows.append(row)
     rows.append([KeyboardButton(text="⬅ Назад")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
 
@@ -169,6 +181,13 @@ async def handle_sms(m: types.Message):
     low = text.lower()
     uid = m.from_user.id
 
+    # ---------- ВВОД НОВОЙ КАТЕГОРИИ (только для этой траты) ----------
+    if uid in waiting_new_category:
+        waiting_new_category.pop(uid, None)
+        pending[uid] = {"category": text, "person": "Семья"}
+        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
+        return
+
     # ---------- ВЫБОР МЕСЯЦА ----------
     if uid in month_wait:
         if text == "⬅ Назад":
@@ -176,25 +195,30 @@ async def handle_sms(m: types.Message):
             await m.answer("Главное меню:", reply_markup=main_kb())
             return
 
-        if text.isdigit() and 1 <= int(text) <= 12:
-            month_num = int(text)
+        month_num = None
+        for k, v in MONTHS.items():
+            if v.lower() == text.lower():
+                month_num = k
+                break
+
+        if month_num:
             now = now_nsk()
             year_month = f"{now.year}-{month_num:02d}"
 
             cur.execute(
-                """SELECT source, category, person, SUM(amount) FROM expenses
+                """SELECT amount, source, category, person, date FROM expenses
                    WHERE strftime('%Y-%m', date)=?
-                   GROUP BY source, category, person
-                   ORDER BY person, source, category""",
+                   ORDER BY id DESC""",
                 (year_month,),
             )
             rows = cur.fetchall()
-            total = sum(r[3] for r in rows)
+            total = sum(r[0] for r in rows)
 
-            lines = [f"📊 {MONTHS[month_num]} {now.year}:"]
-            src_names = {"card": "безнал", "cash": "наличные", "transfer": "перевод"}
-            for src, cat, person, s in rows:
-                lines.append(f"{person} — {cat} ({src_names.get(src, src)}): {s:.2f} ₽")
+            lines = [f"📋 Траты за {MONTHS[month_num]} {now.year}:"]
+            src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
+            for i, (amount, source, category, person, date) in enumerate(rows[:50], 1):
+                name = src_names.get(source, source)
+                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
 
             if not rows:
                 lines.append("Нет записей.")
@@ -203,7 +227,7 @@ async def handle_sms(m: types.Message):
             await m.answer("\n".join(lines), reply_markup=main_kb())
             month_wait.pop(uid, None)
         else:
-            await m.answer("Введи номер месяца (1–12) или ⬅ Назад:")
+            await m.answer("Выбери месяц из кнопок или ⬅ Назад")
         return
 
     # ---------- ОБЫЧНАЯ ЛОГИКА ----------
@@ -273,20 +297,34 @@ async def handle_sms(m: types.Message):
     cur.execute("SELECT name FROM categories")
     cats = [r[0] for r in cur.fetchall()]
     if text in cats:
-        pending[uid] = {"category": text, "person": "Семья"}
-        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
+        if text == "Другое":
+            waiting_new_category[uid] = True
+            await m.answer("Напиши название категории:")
+        else:
+            pending[uid] = {"category": text, "person": "Семья"}
+            await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
         return
 
     if text == "📊 Посмотреть траты":
-        cur.execute("SELECT amount, source, category, person, date FROM expenses ORDER BY id DESC LIMIT 10")
+        now = now_nsk()
+        year_month = now.strftime("%Y-%m")
+        cur.execute(
+            """SELECT amount, source, category, person, date FROM expenses
+               WHERE strftime('%Y-%m', date)=?
+               ORDER BY id DESC""",
+            (year_month,),
+        )
         rows = cur.fetchall()
+        total = sum(r[0] for r in rows)
         if not rows:
-            await m.answer("Пока нет записей")
+            await m.answer("Пока нет записей за этот месяц")
         else:
-            lines = ["📋 Последние 10 трат:"]
-            for i, (amount, source, category, person, date) in enumerate(rows, 1):
-                name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
+            lines = [f"📋 Траты за {now.strftime('%m.%Y')}:"]
+            src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
+            for i, (amount, source, category, person, date) in enumerate(rows[:50], 1):
+                name = src_names.get(source, source)
                 lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category}, {person})")
+            lines.append(f"💰 Итого: {total:.2f} ₽")
             await m.answer("\n".join(lines))
         return
 
@@ -299,19 +337,25 @@ async def handle_sms(m: types.Message):
             (str(now.year),),
         )
         rows = cur.fetchall()
+        total = sum(r[1] for r in rows)
+
+        lines = [f"📅 {now.year} год:"]
         if not rows:
-            await m.answer("Пока нет записей.")
-            return
-        lines = [f"📅 {now.year} год — выбери месяц (цифрой):"]
-        for m_num, s in rows:
-            try:
-                mn = int(m_num)
-                lines.append(f"{mn} — {MONTHS[mn]}: {s:.2f} ₽")
-            except Exception:
-                pass
-        lines.append("Напиши номер месяца (1–12) или ⬅ Назад")
+            lines.append("Нет записей.")
+        else:
+            for m_num, s in rows:
+                try:
+                    mn = int(m_num)
+                    lines.append(f"{MONTHS[mn]}: {s:.2f} ₽")
+                except Exception:
+                    pass
+        lines.append(f"💰 Итого за год: {total:.2f} ₽")
+        await m.answer("\n".join(lines), reply_markup=stats_kb())
+        return
+
+    if text == "📊 Показать траты за месяц":
         month_wait[uid] = True
-        await m.answer("\n".join(lines), reply_markup=months_kb())
+        await m.answer("Выбери месяц:", reply_markup=months_kb())
         return
 
     if text.startswith("+") and text[1:].isdigit():
