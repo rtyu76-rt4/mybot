@@ -33,11 +33,11 @@ cur.execute("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
 cur.execute("CREATE TABLE IF NOT EXISTS persons (name TEXT PRIMARY KEY)")
 conn.commit()
 
-cur.execute("SELECT COUNT(*) FROM categories")
-if cur.fetchone()[0] == 0:
-    for c in ["Продукты", "Одежда", "Транспорт", "Развлечения", "Кружки", "Медицина", "Другое"]:
-        cur.execute("INSERT INTO categories(name) VALUES(?)", (c,))
-    conn.commit()
+# только нужные категории
+cur.execute("DELETE FROM categories")
+for c in ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт"]:
+    cur.execute("INSERT OR IGNORE INTO categories(name) VALUES(?)", (c,))
+conn.commit()
 
 cur.execute("SELECT COUNT(*) FROM persons")
 if cur.fetchone()[0] == 0:
@@ -47,7 +47,6 @@ if cur.fetchone()[0] == 0:
 pending = {}
 delete_wait = {}
 month_wait = {}
-waiting_new_category = {}
 
 NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
 
@@ -95,16 +94,16 @@ def main_kb():
 
 
 def category_kb():
-    cur.execute("SELECT name FROM categories ORDER BY name")
-    names = [r[0] for r in cur.fetchall()]
-    rows = []
-    for i in range(0, len(names), 2):
-        row = [KeyboardButton(text=names[i])]
-        if i + 1 < len(names):
-            row.append(KeyboardButton(text=names[i + 1]))
-        rows.append(row)
-    rows.append([KeyboardButton(text="⬅ Назад")])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Продукты"), KeyboardButton(text="Медицина")],
+            [KeyboardButton(text="Одежда"), KeyboardButton(text="Кружки")],
+            [KeyboardButton(text="Развлечения"), KeyboardButton(text="Арина")],
+            [KeyboardButton(text="Транспорт"), KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
 
 
 def amount_kb():
@@ -154,17 +153,19 @@ def detect_category(text):
     t = text.lower()
     if any(w in t for w in ["prod", "маг", "пятёроч", "пятероч", "лента", "ашан", "вкус", "перекрёсток", "перекресток", "сбермаркет", "самокат", "продукт"]):
         return "Продукты"
-    if any(w in t for w in ["одежд", "обув", "zara", "h&m", "wildberries", "ozon", "lamoda", "спортмастер"]):
-        return "Одежда"
-    if any(w in t for w in ["такси", "яндекс", "uber", "метро", "автобус", "транспорт", "бензин", "азс"]):
-        return "Транспорт"
-    if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
-        return "Развлечения"
-    if any(w in t for w in ["кружок", "кружки", "секция", "школа", "доп"]):
-        return "Кружки"
     if any(w in t for w in ["аптек", "мед", "клиник", "врач", "больниц", "стоматолог"]):
         return "Медицина"
-    return "Другое"
+    if any(w in t for w in ["одежд", "обув", "zara", "h&m", "wildberries", "ozon", "lamoda", "спортмастер"]):
+        return "Одежда"
+    if any(w in t for w in ["кружок", "кружки", "секция", "школа", "доп"]):
+        return "Кружки"
+    if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
+        return "Развлечения"
+    if "арин" in t:
+        return "Арина"
+    if any(w in t for w in ["такси", "яндекс", "uber", "метро", "автобус", "транспорт", "бензин", "азс"]):
+        return "Транспорт"
+    return "Продукты"
 
 
 @dp.message(CommandStart())
@@ -180,13 +181,6 @@ async def handle_sms(m: types.Message):
 
     low = text.lower()
     uid = m.from_user.id
-
-    # ---------- ВВОД НОВОЙ КАТЕГОРИИ (только для этой траты) ----------
-    if uid in waiting_new_category:
-        waiting_new_category.pop(uid, None)
-        pending[uid] = {"category": text, "person": "Семья"}
-        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
-        return
 
     # ---------- ВЫБОР МЕСЯЦА ----------
     if uid in month_wait:
@@ -294,15 +288,10 @@ async def handle_sms(m: types.Message):
         await m.answer("Выбери категорию:", reply_markup=category_kb())
         return
 
-    cur.execute("SELECT name FROM categories")
-    cats = [r[0] for r in cur.fetchall()]
+    cats = ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт"]
     if text in cats:
-        if text == "Другое":
-            waiting_new_category[uid] = True
-            await m.answer("Напиши название категории:")
-        else:
-            pending[uid] = {"category": text, "person": "Семья"}
-            await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
+        pending[uid] = {"category": text, "person": "Семья"}
+        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
         return
 
     if text == "📊 Посмотреть траты":
@@ -319,7 +308,7 @@ async def handle_sms(m: types.Message):
         if not rows:
             await m.answer("Пока нет записей за этот месяц")
         else:
-            lines = [f"📋 Траты за {now.strftime('%m.%Y')}:"]
+            lines = [f"📋 Траты за {MONTHS[now.month]} {now.year}:"]
             src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
             for i, (amount, source, category, person, date) in enumerate(rows[:50], 1):
                 name = src_names.get(source, source)
@@ -337,7 +326,6 @@ async def handle_sms(m: types.Message):
             (str(now.year),),
         )
         rows = cur.fetchall()
-        total = sum(r[1] for r in rows)
 
         lines = [f"📅 {now.year} год:"]
         if not rows:
@@ -349,7 +337,6 @@ async def handle_sms(m: types.Message):
                     lines.append(f"{MONTHS[mn]}: {s:.2f} ₽")
                 except Exception:
                     pass
-        lines.append(f"💰 Итого за год: {total:.2f} ₽")
         await m.answer("\n".join(lines), reply_markup=stats_kb())
         return
 
@@ -360,7 +347,7 @@ async def handle_sms(m: types.Message):
 
     if text.startswith("+") and text[1:].isdigit():
         amount = float(text[1:])
-        cat = pending.get(uid, {}).get("category", "Другое")
+        cat = pending.get(uid, {}).get("category", "Продукты")
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
             (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
@@ -372,7 +359,7 @@ async def handle_sms(m: types.Message):
 
     if text == "Своя сумма":
         if uid not in pending:
-            pending[uid] = {"category": "Другое", "person": "Семья"}
+            pending[uid] = {"category": "Продукты", "person": "Семья"}
         await m.answer("Введи сумму (только число), например: 450")
         return
 
@@ -382,7 +369,7 @@ async def handle_sms(m: types.Message):
             await m.answer("Введи просто число, например: 450")
             return
         amount = float(match.group(1).replace(",", "."))
-        cat = pending[uid].get("category", "Другое")
+        cat = pending[uid].get("category", "Продукты")
         pending.pop(uid, None)
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
