@@ -41,13 +41,11 @@ if cur.fetchone()[0] == 0:
 
 cur.execute("SELECT COUNT(*) FROM persons")
 if cur.fetchone()[0] == 0:
-    for p in ["Семья", "Арина"]:
-        cur.execute("INSERT INTO persons(name) VALUES(?)", (p,))
+    cur.execute("INSERT INTO persons(name) VALUES(?)", ("Семья",))
     conn.commit()
 
 pending = {}
 delete_wait = {}
-settings_state = {}
 month_wait = {}
 
 NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
@@ -88,25 +86,11 @@ def main_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
-            [KeyboardButton(text="За месяц"), KeyboardButton(text="📅 Статистика по месяцам")],
-            [KeyboardButton(text="⚙ Настройки"), KeyboardButton(text="🗑 Очистка")],
+            [KeyboardButton(text="📅 Статистика"), KeyboardButton(text="🗑 Очистка")],
         ],
         resize_keyboard=True,
         is_persistent=True
     )
-
-
-def person_kb():
-    cur.execute("SELECT name FROM persons")
-    names = [r[0] for r in cur.fetchall()]
-    rows = []
-    for i in range(0, len(names), 2):
-        row = [KeyboardButton(text=names[i])]
-        if i + 1 < len(names):
-            row.append(KeyboardButton(text=names[i + 1]))
-        rows.append(row)
-    rows.append([KeyboardButton(text="⬅ Назад")])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
 
 
 def category_kb():
@@ -138,18 +122,6 @@ def clear_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="Удалить по номеру"), KeyboardButton(text="Очистить чат")],
-            [KeyboardButton(text="⬅ Назад")],
-        ],
-        resize_keyboard=True,
-        is_persistent=True
-    )
-
-
-def settings_kb():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="Добавить категорию"), KeyboardButton(text="Удалить категорию")],
-            [KeyboardButton(text="Добавить человека"), KeyboardButton(text="Удалить человека")],
             [KeyboardButton(text="⬅ Назад")],
         ],
         resize_keyboard=True,
@@ -234,69 +206,6 @@ async def handle_sms(m: types.Message):
             await m.answer("Введи номер месяца (1–12) или ⬅ Назад:")
         return
 
-    # ---------- НАСТРОЙКИ ----------
-    if text == "⚙ Настройки":
-        settings_state[uid] = "menu"
-        await m.answer("Настройки бота:", reply_markup=settings_kb())
-        return
-
-    if settings_state.get(uid):
-        st = settings_state[uid]
-
-        if text == "⬅ Назад":
-            settings_state.pop(uid, None)
-            await m.answer("Главное меню:", reply_markup=main_kb())
-            return
-
-        if st == "menu":
-            if text == "Добавить категорию":
-                settings_state[uid] = "add_category"
-                await m.answer("Напиши название новой категории:")
-            elif text == "Удалить категорию":
-                settings_state[uid] = "del_category"
-                cur.execute("SELECT name FROM categories")
-                cats = [r[0] for r in cur.fetchall()]
-                await m.answer("Напиши название категории, которую удалить:\n" + "\n".join(cats))
-            elif text == "Добавить человека":
-                settings_state[uid] = "add_person"
-                await m.answer("Напиши имя нового человека (например, Лина):")
-            elif text == "Удалить человека":
-                settings_state[uid] = "del_person"
-                cur.execute("SELECT name FROM persons")
-                ps = [r[0] for r in cur.fetchall()]
-                await m.answer("Напиши имя, которое удалить:\n" + "\n".join(ps))
-            else:
-                await m.answer("Выбери пункт из меню настроек:", reply_markup=settings_kb())
-            return
-
-        if st == "add_category":
-            cur.execute("INSERT OR IGNORE INTO categories(name) VALUES(?)", (text,))
-            conn.commit()
-            settings_state[uid] = "menu"
-            await m.answer(f"✅ Категория «{text}» добавлена.", reply_markup=settings_kb())
-            return
-
-        if st == "del_category":
-            cur.execute("DELETE FROM categories WHERE name=?", (text,))
-            conn.commit()
-            settings_state[uid] = "menu"
-            await m.answer(f"🗑 Категория «{text}» удалена (если была).", reply_markup=settings_kb())
-            return
-
-        if st == "add_person":
-            cur.execute("INSERT OR IGNORE INTO persons(name) VALUES(?)", (text,))
-            conn.commit()
-            settings_state[uid] = "menu"
-            await m.answer(f"✅ Человек «{text}» добавлен.", reply_markup=settings_kb())
-            return
-
-        if st == "del_person":
-            cur.execute("DELETE FROM persons WHERE name=?", (text,))
-            conn.commit()
-            settings_state[uid] = "menu"
-            await m.answer(f"🗑 Человек «{text}» удалён (если был).", reply_markup=settings_kb())
-            return
-
     # ---------- ОБЫЧНАЯ ЛОГИКА ----------
     if text == "⬅ Назад":
         delete_wait.pop(uid, None)
@@ -358,22 +267,13 @@ async def handle_sms(m: types.Message):
         return
 
     if text == "➕ Добавить трату":
-        await m.answer("Кому относится трата?", reply_markup=person_kb())
-        return
-
-    cur.execute("SELECT name FROM persons")
-    persons = [r[0] for r in cur.fetchall()]
-    if text in persons:
-        pending[uid] = {"person": text}
-        await m.answer(f"Профиль: {text}.\nВыбери категорию:", reply_markup=category_kb())
+        await m.answer("Выбери категорию:", reply_markup=category_kb())
         return
 
     cur.execute("SELECT name FROM categories")
     cats = [r[0] for r in cur.fetchall()]
     if text in cats:
-        if uid not in pending:
-            pending[uid] = {"person": "Семья"}
-        pending[uid]["category"] = text
+        pending[uid] = {"category": text, "person": "Семья"}
         await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
         return
 
@@ -390,34 +290,19 @@ async def handle_sms(m: types.Message):
             await m.answer("\n".join(lines))
         return
 
-    if text == "За месяц":
+    if text == "📅 Статистика":
         now = now_nsk()
         cur.execute(
-            """SELECT source, category, person, SUM(amount) FROM expenses
-               WHERE strftime('%Y-%m', date)=? GROUP BY source, category, person
-               ORDER BY person, source, category""",
-            (now.strftime("%Y-%m"),),
-        )
-        rows = cur.fetchall()
-        total = sum(r[3] for r in rows)
-        lines = [f"📊 За {now.strftime('%m.%Y')}:"]
-        src_names = {"card": "безнал", "cash": "наличные", "transfer": "перевод"}
-        for src, cat, person, s in rows:
-            lines.append(f"{person} — {cat} ({src_names.get(src, src)}): {s:.2f} ₽")
-        lines.append(f"💰 Итого: {total:.2f} ₽")
-        await m.answer("\n".join(lines))
-        return
-
-    if text == "📅 Статистика по месяцам":
-        cur.execute(
             """SELECT strftime('%m', date) as m, SUM(amount) FROM expenses
+               WHERE strftime('%Y', date)=?
                GROUP BY m ORDER BY m""",
+            (str(now.year),),
         )
         rows = cur.fetchall()
         if not rows:
             await m.answer("Пока нет записей.")
             return
-        lines = ["📅 Выбери месяц (цифрой):"]
+        lines = [f"📅 {now.year} год — выбери месяц (цифрой):"]
         for m_num, s in rows:
             try:
                 mn = int(m_num)
@@ -432,14 +317,13 @@ async def handle_sms(m: types.Message):
     if text.startswith("+") and text[1:].isdigit():
         amount = float(text[1:])
         cat = pending.get(uid, {}).get("category", "Другое")
-        person = pending.get(uid, {}).get("person", "Семья")
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
-            (uid, m.from_user.username, amount, "cash", cat, person, now_nsk().isoformat()),
+            (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
         )
         conn.commit()
         pending.pop(uid, None)
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, {person})", reply_markup=main_kb())
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, Семья)", reply_markup=main_kb())
         return
 
     if text == "Своя сумма":
@@ -455,14 +339,13 @@ async def handle_sms(m: types.Message):
             return
         amount = float(match.group(1).replace(",", "."))
         cat = pending[uid].get("category", "Другое")
-        person = pending[uid].get("person", "Семья")
         pending.pop(uid, None)
         cur.execute(
             "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
-            (uid, m.from_user.username, amount, "cash", cat, person, now_nsk().isoformat()),
+            (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
         )
         conn.commit()
-        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, {person})", reply_markup=main_kb())
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat}, Семья)", reply_markup=main_kb())
         return
 
     # SMS от банка
@@ -506,5 +389,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-    
