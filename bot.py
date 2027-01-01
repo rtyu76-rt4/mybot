@@ -1,0 +1,423 @@
+import asyncio
+import sqlite3
+import datetime
+import re
+import threading
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from aiogram import Bot, Dispatcher, types
+from aiogram.filters import CommandStart
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
+
+TOKEN = "9032724555:AAFnPOlmdbQoIYVEu5EDw4kRBXUdBrd-aAo"
+
+bot = Bot(TOKEN)
+dp = Dispatcher()
+
+conn = sqlite3.connect("finance.db")
+cur = conn.cursor()
+cur.execute("""
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT,
+    amount REAL,
+    source TEXT,
+    category TEXT,
+    person TEXT,
+    date TEXT
+)
+""")
+cur.execute("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
+cur.execute("CREATE TABLE IF NOT EXISTS persons (name TEXT PRIMARY KEY)")
+conn.commit()
+
+cur.execute("SELECT COUNT(*) FROM categories")
+if cur.fetchone()[0] == 0:
+    for c in ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт", "Подарки", "Коммуналка"]:
+        cur.execute("INSERT INTO categories(name) VALUES(?)", (c,))
+    conn.commit()
+
+pending = {}
+delete_wait = {}
+month_wait = {}
+
+NOVOSIB = datetime.timezone(datetime.timedelta(hours=7))
+
+MONTHS = {
+    1: "Январь", 2: "Февраль", 3: "Март", 4: "Апрель",
+    5: "Май", 6: "Июнь", 7: "Июль", 8: "Август",
+    9: "Сентябрь", 10: "Октябрь", 11: "Ноябрь", 12: "Декабрь",
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot is running")
+
+
+def run_dummy_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    server.serve_forever()
+
+
+def now_nsk():
+    return datetime.datetime.now(NOVOSIB)
+
+
+def fmt_date(date_str):
+    try:
+        dt = datetime.datetime.fromisoformat(date_str).astimezone(NOVOSIB)
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        return date_str.replace("T", " ")[:16]
+
+
+def main_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="➕ Добавить трату"), KeyboardButton(text="📊 Посмотреть траты")],
+            [KeyboardButton(text="📅 Статистика"), KeyboardButton(text="🗑 Очистка")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def category_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Продукты"), KeyboardButton(text="Медицина")],
+            [KeyboardButton(text="Одежда"), KeyboardButton(text="Кружки")],
+            [KeyboardButton(text="Развлечения"), KeyboardButton(text="Арина")],
+            [KeyboardButton(text="Транспорт"), KeyboardButton(text="Подарки")],
+            [KeyboardButton(text="Коммуналка"), KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def amount_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="+100"), KeyboardButton(text="+500")],
+            [KeyboardButton(text="+1000"), KeyboardButton(text="Своя сумма")],
+            [KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def clear_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Удалить по номеру"), KeyboardButton(text="Очистить чат")],
+            [KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def stats_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📊 Показать траты за месяц")],
+            [KeyboardButton(text="⬅ Назад")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
+
+
+def months_kb():
+    rows = []
+    for i in range(1, 13, 3):
+        row = [KeyboardButton(text=MONTHS[n]) for n in range(i, i + 3)]
+        rows.append(row)
+    rows.append([KeyboardButton(text="⬅ Назад")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
+
+
+def detect_category(text):
+    t = text.lower()
+    if any(w in t for w in ["prod", "маг", "пятёроч", "пятероч", "лента", "ашан", "вкус", "перекрёсток", "перекресток", "сбермаркет", "самокат", "продукт"]):
+        return "Продукты"
+    if any(w in t for w in ["аптек", "мед", "клиник", "врач", "больниц", "стоматолог"]):
+        return "Медицина"
+    if any(w in t for w in ["одежд", "обув", "zara", "h&m", "wildberries", "ozon", "lamoda", "спортмастер"]):
+        return "Одежда"
+    if any(w in t for w in ["кружок", "кружки", "секция", "школа", "доп"]):
+        return "Кружки"
+    if any(w in t for w in ["кино", "театр", "кафе", "ресторан", "бар", "игр", "музык", "концерт"]):
+        return "Развлечения"
+    if "арин" in t:
+        return "Арина"
+    if any(w in t for w in ["такси", "яндекс", "uber", "метро", "автобус", "транспорт", "бензин", "азс"]):
+        return "Транспорт"
+    if any(w in t for w in ["подарок", "подарк", "цвет", "конфет"]):
+        return "Подарки"
+    if any(w in t for w in ["жкх", "коммунал", "квартплат", "электр", "газ", "вода", "свет"]):
+        return "Коммуналка"
+    return "Продукты"
+
+
+@dp.message(CommandStart())
+async def start(m: types.Message):
+    await m.answer("Бот-финансы запущен.\nЖми кнопки ниже.", reply_markup=main_kb())
+
+
+@dp.message()
+async def handle_sms(m: types.Message):
+    text = (m.text or "").strip()
+    if not text:
+        return
+
+    low = text.lower()
+    uid = m.from_user.id
+
+    # ---------- ВЫБОР МЕСЯЦА ----------
+    if uid in month_wait:
+        if text == "⬅ Назад":
+            month_wait.pop(uid, None)
+            await m.answer("Главное меню:", reply_markup=main_kb())
+            return
+
+        month_num = None
+        for k, v in MONTHS.items():
+            if v.lower() == text.lower():
+                month_num = k
+                break
+
+        if month_num:
+            now = now_nsk()
+            year_month = f"{now.year}-{month_num:02d}"
+
+            cur.execute(
+                """SELECT amount, source, category, date FROM expenses
+                   WHERE strftime('%Y-%m', date)=?
+                   ORDER BY id DESC""",
+                (year_month,),
+            )
+            rows = cur.fetchall()
+            total = sum(r[0] for r in rows)
+
+            lines = [f"📋 Траты за {MONTHS[month_num]} {now.year}:"]
+            src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
+            for i, (amount, source, category, date) in enumerate(rows[:50], 1):
+                name = src_names.get(source, source)
+                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
+
+            if not rows:
+                lines.append("Нет записей.")
+
+            lines.append(f"💰 Итого: {total:.2f} ₽")
+            await m.answer("\n".join(lines), reply_markup=main_kb())
+            month_wait.pop(uid, None)
+        else:
+            await m.answer("Выбери месяц из кнопок или ⬅ Назад")
+        return
+
+    # ---------- ОБЫЧНАЯ ЛОГИКА ----------
+    if text == "⬅ Назад":
+        delete_wait.pop(uid, None)
+        await m.answer("Главное меню:", reply_markup=main_kb())
+        return
+
+    if uid in delete_wait:
+        if not text.isdigit():
+            await m.answer("Введи номер траты (число):")
+            return
+        num = int(text)
+        cur.execute("SELECT id FROM expenses ORDER BY id DESC LIMIT 1 OFFSET ?", (num - 1,))
+        row = cur.fetchone()
+        if not row:
+            await m.answer("Нет траты с таким номером.")
+        else:
+            cur.execute("DELETE FROM expenses WHERE id=?", (row[0],))
+            conn.commit()
+            await m.answer(f"🗑 Трата №{num} удалена.", reply_markup=main_kb())
+        delete_wait.pop(uid, None)
+        return
+
+    if text == "🗑 Очистка":
+        await m.answer("Что сделать?", reply_markup=clear_kb())
+        return
+
+    if text == "Очистить чат":
+        pinned_ids = set()
+        try:
+            chat = await bot.get_chat(m.chat.id)
+            if chat.pinned_message:
+                pinned_ids.add(chat.pinned_message.message_id)
+        except Exception:
+            pass
+
+        for msg_id in range(m.message_id, max(m.message_id - 100, 0), -1):
+            if msg_id in pinned_ids:
+                continue
+            try:
+                await bot.delete_message(chat_id=m.chat.id, message_id=msg_id)
+            except Exception:
+                pass
+
+        await m.answer("🧹 Чат очищен (закреплённое оставлено).", reply_markup=main_kb())
+        return
+
+    if text == "Удалить по номеру":
+        cur.execute("SELECT amount, source, category, date FROM expenses ORDER BY id DESC LIMIT 10")
+        rows = cur.fetchall()
+        if not rows:
+            await m.answer("Пока нет записей.", reply_markup=main_kb())
+            return
+        lines = ["Введи номер траты, которую удалить:"]
+        for i, (amount, source, category, date) in enumerate(rows, 1):
+            name = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}.get(source, source)
+            lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
+        delete_wait[uid] = True
+        await m.answer("\n".join(lines))
+        return
+
+    if text == "➕ Добавить трату":
+        await m.answer("Выбери категорию:", reply_markup=category_kb())
+        return
+
+    cats = ["Продукты", "Медицина", "Одежда", "Кружки", "Развлечения", "Арина", "Транспорт", "Подарки", "Коммуналка"]
+    if text in cats:
+        pending[uid] = {"category": text}
+        await m.answer(f"Категория: {text}.\nВведи сумму:", reply_markup=amount_kb())
+        return
+
+    if text == "📊 Посмотреть траты":
+        now = now_nsk()
+        year_month = now.strftime("%Y-%m")
+        cur.execute(
+            """SELECT amount, source, category, date FROM expenses
+               WHERE strftime('%Y-%m', date)=?
+               ORDER BY id DESC""",
+            (year_month,),
+        )
+        rows = cur.fetchall()
+        total = sum(r[0] for r in rows)
+        if not rows:
+            await m.answer("Пока нет записей за этот месяц")
+        else:
+            lines = [f"📋 Траты за {MONTHS[now.month]} {now.year}:"]
+            src_names = {"card": "Карта", "cash": "Нал", "transfer": "Перевод"}
+            for i, (amount, source, category, date) in enumerate(rows[:50], 1):
+                name = src_names.get(source, source)
+                lines.append(f"{i}. {fmt_date(date)} — {amount} ₽ ({name}, {category})")
+            lines.append(f"💰 Итого: {total:.2f} ₽")
+            await m.answer("\n".join(lines))
+        return
+
+    if text == "📅 Статистика":
+        now = now_nsk()
+        cur.execute(
+            """SELECT strftime('%m', date) as m, SUM(amount) FROM expenses
+               WHERE strftime('%Y', date)=?
+               GROUP BY m ORDER BY m""",
+            (str(now.year),),
+        )
+        rows = cur.fetchall()
+
+        lines = [f"📅 {now.year} год:"]
+        if not rows:
+            lines.append("Нет записей.")
+        else:
+            for m_num, s in rows:
+                try:
+                    mn = int(m_num)
+                    lines.append(f"{MONTHS[mn]}: {s:.2f} ₽")
+                except Exception:
+                    pass
+        await m.answer("\n".join(lines), reply_markup=stats_kb())
+        return
+
+    if text == "📊 Показать траты за месяц":
+        month_wait[uid] = True
+        await m.answer("Выбери месяц:", reply_markup=months_kb())
+        return
+
+    if text.startswith("+") and text[1:].isdigit():
+        amount = float(text[1:])
+        cat = pending.get(uid, {}).get("category", "Продукты")
+        cur.execute(
+            "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
+            (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
+        )
+        conn.commit()
+        pending.pop(uid, None)
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
+        return
+
+    if text == "Своя сумма":
+        if uid not in pending:
+            pending[uid] = {"category": "Продукты"}
+        await m.answer("Введи сумму (только число), например: 450")
+        return
+
+    if uid in pending:
+        match = re.search(r"(\d+(?:[.,]\d+)?)", low)
+        if not match:
+            await m.answer("Введи просто число, например: 450")
+            return
+        amount = float(match.group(1).replace(",", "."))
+        cat = pending[uid].get("category", "Продукты")
+        pending.pop(uid, None)
+        cur.execute(
+            "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
+            (uid, m.from_user.username, amount, "cash", cat, "Семья", now_nsk().isoformat()),
+        )
+        conn.commit()
+        await m.answer(f"✅ Записано: {amount} ₽ (Наличные, {cat})", reply_markup=main_kb())
+        return
+
+    # SMS от банка
+    main_part = re.split(r"баланс", low)[0]
+
+    match = re.search(r"(?:на|покупка|списание|перевод)\s*(\d+(?:[.,]\d+)?)", main_part, re.I)
+    if not match:
+        match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:р|руб|rub|₽)", main_part)
+    if not match:
+        match = re.search(r"(\d+(?:[.,]\d+)?)", main_part)
+
+    if not match:
+        await m.answer("Не понял сумму.")
+        return
+
+    amount = float(match.group(1).replace(",", "."))
+
+    if "нал" in low:
+        source = "cash"
+    elif "перевод" in low or "сбп" in low or "p2p" in low:
+        source = "transfer"
+    else:
+        source = "card"
+
+    category = detect_category(text)
+
+    cur.execute(
+        "INSERT INTO expenses(user_id,username,amount,source,category,person,date) VALUES(?,?,?,?,?,?,?)",
+        (uid, m.from_user.username, amount, source, category, "Семья", now_nsk().isoformat()),
+    )
+    conn.commit()
+
+    label = {"card": "Карта", "cash": "Наличные", "transfer": "Перевод"}[source]
+    await m.answer(f"✅ Записано: {amount} ₽ ({label}, {category})")
+
+
+async def main():
+    threading.Thread(target=run_dummy_server, daemon=True).start()
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+  
